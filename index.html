@@ -1,0 +1,1526 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#fdf3e7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="紅綠燈路口">
+<meta name="format-detection" content="telephone=no">
+<title>紅綠燈路口</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #c4e1a5; overflow: hidden;
+    overscroll-behavior: none; -webkit-text-size-adjust: 100%;
+  }
+  body {
+    position: fixed; inset: 0; box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    font-family: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Heiti TC", sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stage { position: relative; width: 100%; height: 100%; }
+  #world, #game { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  text { font-family: inherit; }
+  .btn { cursor: pointer; }
+  .btn .face { transition: transform .08s; }
+  .btn:active .face { transform: translateY(5px); }
+  .nopoint { pointer-events: none; }
+  .float { animation: float 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes float { 0%,100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-6px) rotate(4deg); } }
+  #rotate {
+    display: none; position: fixed; inset: 0; z-index: 10;
+    background: #fdf3e7; color: #6b4a3a; font-weight: 900; font-size: 20px;
+    flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  }
+  #rotate svg { width: 90px; height: 90px; animation: tilt 1.6s ease-in-out infinite; }
+  @keyframes tilt { 0%,30% { transform: rotate(-90deg); } 60%,100% { transform: rotate(0deg); } }
+  @media (orientation: landscape) and (max-height: 520px) { #rotate { display: flex; } }
+  #nameBox {
+    display: none; position: fixed; inset: 0; z-index: 20;
+    background: rgba(74, 52, 40, .55); align-items: center; justify-content: center;
+  }
+  #nameBox.show { display: flex; }
+  #nameBox .panel {
+    width: 300px; background: #fffaf3; border: 3px solid #ecd9c4; border-radius: 26px;
+    box-shadow: 0 8px 0 #ecd9c4; padding: 22px 22px 20px; text-align: center; color: #6b4a3a;
+  }
+  #nameBox .t { font-size: 20px; font-weight: 900; margin-bottom: 14px; }
+  #nameBox input {
+    width: 100%; box-sizing: border-box; font-size: 20px; font-weight: 800; text-align: center;
+    padding: 10px 12px; border: 3px solid #ecd9c4; border-radius: 16px; outline: none;
+    color: #6b4a3a; background: #fff; font-family: inherit; -webkit-user-select: text; user-select: text;
+  }
+  #nameBox input:focus { border-color: #8fca6e; }
+  #nameBox .row { display: flex; gap: 12px; margin-top: 18px; }
+  #nameBox button {
+    flex: 1; font-size: 18px; font-weight: 900; border: 0; border-radius: 999px; padding: 11px 0;
+    font-family: inherit; cursor: pointer;
+  }
+  #nameCancel { background: #f1e4d6; color: #a08572; box-shadow: 0 5px 0 #dcc8b3; }
+  #nameOk { background: #6dbb6a; color: #fff; box-shadow: 0 5px 0 #4f9550; }
+  #nameBox button:active { transform: translateY(4px); box-shadow: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="world"></canvas>
+  <svg id="game" viewBox="0 0 540 960" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+        <circle cx="11" cy="11" r="2" fill="#f1dcc6"/>
+      </pattern>
+    </defs>
+  </svg>
+</div>
+
+<div id="rotate">
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+    <rect x="28" y="8" width="44" height="84" rx="9" fill="none" stroke="#6dbb6a" stroke-width="6"/>
+    <rect x="42" y="16" width="16" height="4" rx="2" fill="#6dbb6a"/>
+    <circle cx="50" cy="82" r="4" fill="#6dbb6a"/>
+  </svg>
+  <div>請把手機轉成直向來玩</div>
+</div>
+
+<div id="nameBox">
+  <div class="panel">
+    <div class="t">證書上的名字</div>
+    <input id="nameInput" maxlength="10" autocomplete="off" enterkeyhint="done">
+    <div class="row">
+      <button id="nameCancel" type="button">取消</button>
+      <button id="nameOk" type="button">確定</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+const VERSION = '版本 2026.12.11 10:45';
+
+/* ========== 基本工具 ========== */
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('game');
+const stage = document.getElementById('stage');
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) {
+    if (k === 'text') e.textContent = attrs[k];
+    else e.setAttribute(k, attrs[k]);
+  }
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+const clear = g => { while (g.firstChild) g.removeChild(g.firstChild); };
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+function tween(dur, fn, ease = easeOut) {
+  return new Promise(res => {
+    const t0 = performance.now();
+    function step(now) {
+      const t = Math.min(1, (now - t0) / dur);
+      fn(ease(t));
+      if (t < 1) requestAnimationFrame(step); else res();
+    }
+    requestAnimationFrame(step);
+  });
+}
+const FULL = { x: -700, y: -1100, width: 1940, height: 3200 };
+const todayNum = () => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+const fmtD = n => n ? `${Math.floor(n / 10000)}.${String(Math.floor(n / 100) % 100).padStart(2, '0')}.${String(n % 100).padStart(2, '0')}` : '';
+const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function hex2rgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function mixHex(a, b, k) {
+  const A = hex2rgb(a), B = hex2rgb(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * k).toString(16).padStart(2, '0')).join('');
+}
+
+/* ========== 存檔（單一 key、帶版本欄位） ==========
+   格式 v1：{v:1, b:最多台數, p:遊玩次數, t:累計放行台數, r:[[台數,日期yyyymmdd]...最多5筆], c:[銅,銀,金 取得日期，0=未取得], n:證書名字, a:[音樂,音效]} */
+const SAVE_KEY = 'traffic-light-save';
+function loadSave() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) {}
+  const d = { v: 1, b: 0, p: 0, t: 0, r: [], c: [0, 0, 0], n: '', a: [1, 1] };
+  if (!s || typeof s !== 'object') return d;
+  // 目前只有 v1；日後升級格式時，在這裡依 s.v 轉換舊格式
+  return {
+    v: 1,
+    b: Math.max(0, +s.b || 0),
+    p: Math.max(0, +s.p || 0),
+    t: Math.max(0, +s.t || 0),
+    r: Array.isArray(s.r) ? s.r.filter(x => Array.isArray(x)).slice(0, 5).map(x => [+x[0] || 0, +x[1] || 0]) : [],
+    c: [0, 1, 2].map(i => (Array.isArray(s.c) && +s.c[i]) || 0),
+    n: typeof s.n === 'string' ? s.n.slice(0, 10) : '',
+    a: Array.isArray(s.a) ? [s.a[0] ? 1 : 0, s.a[1] ? 1 : 0] : [1, 1],
+  };
+}
+let SAVE = loadSave();
+function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(SAVE)); } catch (e) {} }
+const musicOn = () => !!SAVE.a[0];
+const sfxOn = () => !!SAVE.a[1];
+
+/* ========== 音訊：WebAudio 即時合成 + 手機靜音模式也能播放 ========== */
+let actx = null, sfxBus = null, musicBus = null, noiseBuf = null, mediaEl = null;
+// iOS 17+：把音訊類別設成「播放」，靜音開關打開時也會出聲
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+function silentWavURL() {
+  const sr = 8000, n = 4000, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+// 舊版 iOS：播放一段無聲的 <audio>，讓頁面變成「媒體播放」，WebAudio 就不受靜音開關影響
+function keepMediaPlaying() {
+  try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (!musicOn() && !sfxOn()) { if (mediaEl) mediaEl.pause(); return; }
+  try {
+    if (!mediaEl) {
+      mediaEl = document.createElement('audio');
+      mediaEl.src = silentWavURL();
+      mediaEl.loop = true;
+      mediaEl.preload = 'auto';
+      mediaEl.setAttribute('playsinline', '');
+      mediaEl.setAttribute('webkit-playsinline', '');
+      mediaEl.setAttribute('x-webkit-airplay', 'deny');
+    }
+    if (mediaEl.paused && !document.hidden) { const p = mediaEl.play(); if (p && p.catch) p.catch(() => {}); }
+  } catch (e) {}
+}
+function ac() {
+  if (!actx) {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const master = actx.createGain(); master.gain.value = .9; master.connect(actx.destination);
+    sfxBus = actx.createGain(); sfxBus.connect(master);
+    musicBus = actx.createGain(); musicBus.gain.value = 0; musicBus.connect(master);
+    noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  if (actx.state !== 'running' && !document.hidden) { try { actx.resume(); } catch (e) {} }
+  return actx;
+}
+function unlockAudio() {
+  keepMediaPlaying();
+  try {
+    ac();
+    const b = actx.createBuffer(1, 1, 22050), s = actx.createBufferSource();
+    s.buffer = b; s.connect(actx.destination); s.start(0);
+    musicSync();
+  } catch (e) {}
+}
+function tone(freq, dur, type = 'sine', vol = .15, slide = 0, delay = 0) {
+  if (!sfxOn() || !actx) return;
+  try {
+    const t = actx.currentTime + delay;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + .006);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(sfxBus);
+    o.start(t); o.stop(t + dur + .03);
+  } catch (e) {}
+}
+function noise(dur, vol, freq, ftype = 'bandpass', delay = 0, bus) {
+  if ((!bus && !sfxOn()) || !actx) return;
+  try {
+    const t = actx.currentTime + Math.max(0, delay);
+    const s = actx.createBufferSource(); s.buffer = noiseBuf;
+    const f = actx.createBiquadFilter(); f.type = ftype; f.frequency.value = freq; f.Q.value = 1.1;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + .005);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(bus || sfxBus);
+    s.start(t, Math.random() * .5); s.stop(t + dur + .03);
+  } catch (e) {}
+}
+function buzz(p) { if (!sfxOn()) return; try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+const sfx = {
+  click:  () => { tone(880, .05, 'triangle', .07); buzz(8); },
+  start:  () => { tone(392, .1, 'triangle', .1); tone(523, .1, 'triangle', .1, 0, .09); tone(659, .1, 'triangle', .1, 0, .18); tone(784, .26, 'triangle', .11, 0, .27); },
+  go:     () => { tone(660, .06, 'triangle', .07); tone(990, .09, 'triangle', .06, 0, .05); noise(.12, .05, 1800, 'bandpass', .02); buzz(6); },
+  bump:   () => { tone(200, .08, 'triangle', .08, .7); },
+  pass:   (n) => { const f = 784 * Math.pow(1.03, n % 12); tone(f, .07, 'sine', .045); },
+  beep:   () => { tone(523, .07, 'square', .025); tone(659, .07, 'square', .02); },
+  honk:   () => { tone(415, .16, 'square', .05); tone(523, .16, 'square', .045); tone(415, .2, 'square', .05, 0, .2); tone(523, .2, 'square', .045, 0, .2); buzz([40, 40, 60]); },
+  heart:  () => { tone(330, .2, 'triangle', .1, .6, .35); },
+  mile:   () => { [784, 988, 1175].forEach((f, i) => tone(f, .14, 'triangle', .08, 0, i * .07)); tone(1568, .3, 'sine', .05, 0, .22); },
+  crash:  () => { noise(.35, .4, 600, 'lowpass'); tone(160, .25, 'square', .09, .5); noise(.25, .18, 3000, 'highpass', .05); tone(1200, .4, 'sine', .04, .5, .15); buzz([80, 40, 140]); },
+  jam:    () => { [0, .15, .3].forEach(d => { tone(392, .13, 'square', .04, 0, d); tone(466, .13, 'square', .035, 0, d); }); buzz([60, 40, 60]); },
+  over:   () => { [523, 440, 349, 262].forEach((f, i) => tone(f, .26, 'triangle', .1, 0, .2 + i * .17)); tone(131, .7, 'triangle', .08, .7, .9); },
+  record: () => { [392, 523, 659, 784, 1047].forEach((f, i) => tone(f, .2, 'triangle', .1, 0, i * .1)); },
+  cert:   () => { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, .22, 'triangle', .1, 0, i * .09)); [1568, 2093].forEach((f, i) => tone(f, .3, 'sine', .04, 0, .55 + i * .08)); },
+};
+
+/* --- 背景音樂：熱鬧路口小調（C 大調，8 小節循環） --- */
+const CHORD = [[36, 0], [43, 0], [45, 1], [41, 0], [36, 0], [41, 0], [43, 0], [36, 0]];   // [根音, 1=小三和弦]
+const BASS_PAT = [0, -1, 7, -1, 12, -1, 7, -1];
+const MEL = [
+  72, 0, 76, 0, 79, 0, 76, 72,   74, 0, 71, 0, 67, 0, 0, 0,
+  72, 0, 76, 0, 81, 0, 79, 76,   77, 0, 76, 0, 74, 0, 72, 0,
+  76, 79, 84, 0, 83, 0, 79, 0,   81, 0, 77, 0, 81, 84, 0, 0,
+  83, 0, 81, 0, 79, 0, 74, 0,    72, 0, 76, 0, 72, 0, 0, 0,
+];
+const MENU_MEL = [
+  72, 0, 0, 0, 76, 0, 79, 0,    74, 0, 0, 0, 71, 0, 0, 0,
+  72, 0, 0, 0, 76, 0, 81, 0,    77, 0, 0, 0, 0, 0, 0, 0,
+  76, 0, 0, 0, 79, 0, 77, 0,    76, 0, 0, 0, 72, 0, 0, 0,
+  74, 0, 0, 0, 71, 0, 67, 0,    72, 0, 0, 0, 0, 0, 0, 0,
+];
+const music = { want: null, playing: false, step: 0, nextT: 0, bpm: 100, timer: null, duck: 1 };
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function mNote(m, t, dur, type, vol) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.value = mtof(m);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + .008);
+  g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g); g.connect(musicBus);
+  o.start(t); o.stop(t + dur + .05);
+}
+function mKick(t) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(48, t + .14);
+  g.gain.setValueAtTime(.28, t); g.gain.exponentialRampToValueAtTime(.001, t + .18);
+  o.connect(g); g.connect(musicBus); o.start(t); o.stop(t + .2);
+}
+function playStep(i, t) {
+  const e = 60 / music.bpm / 2, s = i % 8, bar = Math.floor(i / 8) % 8;
+  const [root, minor] = CHORD[bar];
+  const game = music.want === 'game';
+  const off = BASS_PAT[s];
+  if (off >= 0 && (game || s % 4 === 0)) mNote(root + 12 + off, t, e * .8, 'triangle', game ? .2 : .14);
+  if (game) {
+    if (s === 0 || s === 4) mKick(t);
+    if (s === 2 || s === 6) noise(.05, .045, 2200, 'bandpass', t - actx.currentTime, musicBus);
+    if (s % 2 === 1) noise(.03, .025, 8000, 'highpass', t - actx.currentTime, musicBus);
+    if (s === 2 || s === 6) [0, minor ? 3 : 4, 7].forEach(k => mNote(root + 36 + k, t, e * .45, 'square', .014));
+    const m = MEL[i % 64];
+    if (m) mNote(m, t, e * 1.3, 'square', .028), mNote(m + 12, t, e * .9, 'sine', .03), mNote(m, t, e * 1.5, 'triangle', .06);
+  } else {
+    if (s === 2 || s === 6) noise(.025, .02, 9000, 'highpass', t - actx.currentTime, musicBus);
+    if (s === 0) [0, minor ? 3 : 4, 7].forEach(k => mNote(root + 36 + k, t, e * 3.5, 'sine', .03));
+    const m = MENU_MEL[i % 64];
+    if (m) mNote(m, t, e * 2.6, 'triangle', .08);
+  }
+}
+function scheduler() {
+  if (!actx) return;
+  const now = actx.currentTime;
+  if (music.nextT < now - .2) music.nextT = now + .05;
+  while (music.nextT < now + .12) {
+    playStep(music.step, music.nextT);
+    music.nextT += 60 / music.bpm / 2;
+    music.step = (music.step + 1) % 64;
+  }
+}
+function musicSync() {
+  if (!actx) return;
+  const on = musicOn() && music.want;
+  const t = actx.currentTime;
+  musicBus.gain.cancelScheduledValues(t);
+  musicBus.gain.setTargetAtTime(on ? .55 * music.duck : 0, t, .18);
+  if (on && !music.playing) {
+    music.playing = true; music.step = 0; music.nextT = t + .08;
+    music.timer = setInterval(scheduler, 25);
+  } else if (!on && music.playing) {
+    setTimeout(() => { if (!(musicOn() && music.want) && music.playing) { clearInterval(music.timer); music.playing = false; } }, 800);
+  }
+}
+function setMusic(mode) { music.want = mode; music.bpm = mode === 'game' ? 126 : 100; musicSync(); }
+
+/* ========== 常數 ========== */
+const INK = '#4b4566';
+const CX = 270, CY = 470;   // 路口中心
+const R = 46;               // 馬路半寬
+const LANE = 23;            // 車道離中心線的距離
+const K = .72;              // 車子縮放（沿用青蛙過馬路的車子，縮小一點）
+const GAP = 12;             // 排隊時前後車距
+const ACC = 430, DEC = 760; // 加速度、煞車
+const HALF_W = 17;          // 碰撞時車身半寬
+const JAM_MAX = 6;          // 畫面外最多能塞幾台
+const CAR_COLS = ['#f08a6c', '#f6c94c', '#7fb6e8', '#8fd3b0', '#f5a8c2', '#b9a3e3', '#f39a4c'];
+const CERTS = [
+  { need: 40, title: '見習指揮員', en: 'ROOKIE CONDUCTOR', tier: '銅級', color: '#c0793e', light: '#f6dcc4', line: '看準空檔、果斷放行，特頒此證。' },
+  { need: 100, title: '路口小隊長', en: 'JUNCTION CAPTAIN', tier: '銀級', color: '#7f8fa6', light: '#e1e7ef', line: '四面八方都不慌，特頒此證。' },
+  { need: 200, title: '傳奇交通王', en: 'LEGENDARY TRAFFIC KING', tier: '金級', color: '#d4a017', light: '#fbe8a6', line: '再多車潮也指揮得井井有條，特頒此證。' },
+];
+const REASON = { crash: '車子撞在一起了', angry: '司機們都氣炸了', jam: '塞車塞到看不到尾' };
+// 難度（t = 這局經過的秒數）
+const spawnRate = t => Math.min(1.9, .5 + t * .016);         // 每秒來幾台
+const patience = t => Math.max(4.6, 9 - t * .035);            // 等紅燈能忍幾秒
+const cruise = t => 230 + Math.min(130, t * 1.1);             // 行車速度
+const heavyP = t => Math.min(.35, .06 + t / 420);             // 貨車、公車機率
+
+/* ========== 畫布 ========== */
+const cvs = document.getElementById('world');
+const ctx = cvs.getContext('2d');
+let DPR = 1, SC = 1, OX = 0, OY = 0;
+let VB = { x0: 0, x1: 540, y0: 0, y1: 960 };
+function resize() {
+  const r = stage.getBoundingClientRect();
+  const W = Math.max(1, r.width), Hh = Math.max(1, r.height);
+  DPR = Math.min(2.5, window.devicePixelRatio || 1);
+  cvs.width = Math.round(W * DPR); cvs.height = Math.round(Hh * DPR);
+  SC = Math.min(W / 540, Hh / 960); OX = (W - 540 * SC) / 2; OY = (Hh - 960 * SC) / 2;
+  VB = { x0: -OX / SC, x1: (W - OX) / SC, y0: -OY / SC, y1: (Hh - OY) / SC };
+  if (world) setGeo();
+}
+window.addEventListener('resize', resize);
+
+function rr(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function fillRR(x, y, w, h, r, c) { rr(x, y, w, h, r); ctx.fillStyle = c; ctx.fill(); }
+function circ(x, y, r, c) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); }
+function ell(x, y, rx, ry, c, rot = 0) { ctx.beginPath(); ctx.ellipse(x, y, Math.max(.1, rx), Math.max(.1, ry), rot, 0, Math.PI * 2); ctx.fillStyle = c; ctx.fill(); }
+function strokeLine(x1, y1, x2, y2, lw) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = INK; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke();
+}
+function smile(x, y, w, lw = 2, frown = false) {
+  ctx.beginPath(); ctx.moveTo(x - w, y); ctx.quadraticCurveTo(x, y + (frown ? -w * .9 : w * .9), x + w, y);
+  ctx.strokeStyle = INK; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.stroke();
+}
+// mood：0 開心、1 擔心、2 生氣、3 撞到
+function moodFace(x, y, s = 1, mood = 0) {
+  if (mood === 3) {
+    [-6, 6].forEach(ex => {
+      strokeLine(x + ex * s - 2.4 * s, y - 2.4 * s, x + ex * s + 2.4 * s, y + 2.4 * s, 1.8 * s);
+      strokeLine(x + ex * s + 2.4 * s, y - 2.4 * s, x + ex * s - 2.4 * s, y + 2.4 * s, 1.8 * s);
+    });
+    ell(x, y + 5 * s, 2.2 * s, 2 * s, INK);
+    return;
+  }
+  circ(x - 6 * s, y, 2.4 * s, INK); circ(x + 6 * s, y, 2.4 * s, INK);
+  const cheek = mood === 2 ? '#f07a6e' : '#f7a9a0';
+  ell(x - 10.5 * s, y + 4.5 * s, (mood === 2 ? 3.8 : 3.2) * s, 2 * s, cheek); ell(x + 10.5 * s, y + 4.5 * s, (mood === 2 ? 3.8 : 3.2) * s, 2 * s, cheek);
+  if (mood === 0) smile(x, y + 3.5 * s, 3.2 * s, 1.7 * s);
+  else if (mood === 1) strokeLine(x - 2.6 * s, y + 5 * s, x + 2.6 * s, y + 5 * s, 1.7 * s);
+  else {
+    smile(x, y + 6.2 * s, 3 * s, 1.7 * s, true);
+    strokeLine(x - 9 * s, y - 5.5 * s, x - 3.5 * s, y - 3.5 * s, 1.6 * s);
+    strokeLine(x + 9 * s, y - 5.5 * s, x + 3.5 * s, y - 3.5 * s, 1.6 * s);
+  }
+}
+
+/* ========== 路口與車道 ==========
+   四個方向：0 從左邊往右、1 從右邊往左、2 從上面往下、3 從下面往上
+   每台車用 s 表示「車頭的前進座標」，s = sg * (x 或 y)，數字越大越往前 */
+const LANES = [
+  { h: true, sg: 1, o: CY + LANE },
+  { h: true, sg: -1, o: CY - LANE },
+  { h: false, sg: 1, o: CX - LANE },
+  { h: false, sg: -1, o: CX + LANE },
+];
+LANES[0].stop = CX - R - 22;  LANES[0].cross = CX + R + 4;
+LANES[1].stop = -(CX + R + 22); LANES[1].cross = -(CX - R - 4);
+LANES[2].stop = CY - R - 22;  LANES[2].cross = CY + R + 4;
+LANES[3].stop = -(CY + R + 22); LANES[3].cross = -(CY - R - 4);
+function setGeo() {
+  LANES[0].start = VB.x0 - 12;     LANES[0].end = VB.x1 + 20;
+  LANES[1].start = -(VB.x1 + 12);  LANES[1].end = -(VB.x0 - 20);
+  LANES[2].start = VB.y0 - 12;     LANES[2].end = VB.y1 + 20;
+  LANES[3].start = -(VB.y1 + 12);  LANES[3].end = -(VB.y0 - 20);
+}
+function carCenter(c, d) {
+  const L = LANES[d], p = L.sg * (c.s - c.len / 2);
+  return L.h ? [p, L.o] : [L.o, p];
+}
+function carBox(c, d) {
+  const [x, y] = carCenter(c, d), hl = c.len / 2 - 3;
+  return LANES[d].h ? [x - hl, y - HALF_W, x + hl, y + HALF_W] : [x - HALF_W, y - hl, x + HALF_W, y + hl];
+}
+
+let world = null;
+function newWorld() {
+  world = { cars: [[], [], [], []], pend: [0, 0, 0, 0], light: [0, 0, 0, 0], t: 0, next: .6, parts: [], deco: [], phase: 0, phaseT: 0, lastDir: 0 };
+  setGeo();
+  // 草地上的小花、小草（不放在馬路上）
+  for (let i = 0; i < 90; i++) {
+    const x = rand(-360, 900), y = rand(-500, 1460);
+    if (Math.abs(x - CX) < R + 14 || Math.abs(y - CY) < R + 14) continue;
+    if (HOUSES.some(h => Math.abs(h.x - x) < 64 && Math.abs(h.y - y) < 56)) continue;
+    world.deco.push({ x, y, k: Math.floor(rand(0, 3)), c: pick(['#f7a9a0', '#ffe08a', '#f7c6cf', '#fffaf3']) });
+  }
+}
+const HOUSES = [
+  { x: 108, y: 300, c: '#f6dcc4', roof: '#f08a6c', door: '#c99572' },
+  { x: 432, y: 300, c: '#e1eefa', roof: '#7fb6e8', door: '#a77b57' },
+  { x: 108, y: 660, c: '#fde3ee', roof: '#f5a8c2', door: '#c99572' },
+  { x: 432, y: 660, c: '#fff1c9', roof: '#8fd3b0', door: '#a77b57' },
+];
+const TREES = [
+  { x: 40, y: 380 }, { x: 180, y: 220 }, { x: 500, y: 390 }, { x: 362, y: 220 },
+  { x: 40, y: 570 }, { x: 180, y: 760 }, { x: 500, y: 560 }, { x: 362, y: 760 },
+];
+
+function newCar(d) {
+  const t = G.state === 'play' ? G.t : 0;
+  const heavy = Math.random() < heavyP(t);
+  const kind = heavy ? pick(['truck', 'bus']) : 'car';
+  const L0 = kind === 'car' ? 84 : kind === 'truck' ? 138 : 168;
+  const vmax = cruise(t) * (heavy ? .9 : 1) * rand(.94, 1.06);
+  return { kind, L0, len: L0 * K, col: pick(CAR_COLS), s: LANES[d].start, v: vmax * .85, vmax, go: false, wait: 0, angry: false, crash: false, rot: 0, honkT: 0, scored: false };
+}
+function laneBlocked(d) {
+  const a = world.cars[d], last = a[a.length - 1];
+  return last && last.s - last.len < LANES[d].start + GAP + 2;
+}
+function spawn(d) {
+  if (laneBlocked(d)) { world.pend[d]++; return; }
+  world.cars[d].push(newCar(d));
+}
+function release(d, auto) {
+  const c = world.cars[d].find(c => !c.go);
+  if (!c) { if (!auto) sfx.bump(); return false; }
+  c.go = true; c.wait = 0;
+  world.light[d] = .7;
+  if (!auto) sfx.go();
+  return true;
+}
+
+function updateLane(d, dt) {
+  const L = LANES[d], a = world.cars[d];
+  for (let i = 0; i < a.length; i++) {
+    const c = a[i], ah = a[i - 1];
+    let lim = Infinity;
+    if (ah) lim = ah.s - ah.len - GAP;
+    if (!c.go) lim = Math.min(lim, L.stop);
+    let want = c.vmax;
+    if (lim < Infinity) want = Math.min(want, Math.sqrt(Math.max(0, 2 * DEC * (lim - c.s - 1))));
+    if (want > c.v) c.v = Math.min(want, c.v + ACC * dt); else c.v = want;
+    c.s += c.v * dt;
+    if (c.s > lim) { c.s = Math.max(lim, c.s - c.v * dt); c.v = 0; }
+    if (!c.scored && c.go && c.s - c.len > L.cross) { c.scored = true; if (G.state === 'play') gainScore(); }
+  }
+  while (a.length && a[0].s - a[0].len > L.end) a.shift();
+  if (world.pend[d] > 0 && !laneBlocked(d)) { world.pend[d]--; a.push(newCar(d)); }
+}
+// 排在最前面、停在停止線的那台車會越等越不耐煩
+function updatePatience(d, dt) {
+  const L = LANES[d];
+  const c = world.cars[d].find(c => !c.go);
+  if (!c || c.v > 4 || c.s < L.stop - 3) return;
+  const P = patience(G.t);
+  c.wait += dt;
+  const k = c.wait / P;
+  if (k > .78) {
+    c.honkT -= dt;
+    if (c.honkT <= 0) {
+      c.honkT = .55;
+      sfx.beep();
+      const [x, y] = carCenter(c, d);
+      popText(x, y - 26, '叭', '#d26a3a', 18);
+    }
+  }
+  if (c.wait >= P) {
+    // 等太久了：司機生氣，自己衝出去
+    c.go = true; c.angry = true; c.vmax *= 1.12;
+    world.light[d] = .5;
+    const [x, y] = carCenter(c, d);
+    popText(x, y - 30, '叭叭', '#d9534f', 26);
+    sfx.honk();
+    loseHeart();
+  }
+}
+function checkCrash() {
+  const box = [CX - R - 2, CY - R - 2, CX + R + 2, CY + R + 2];
+  const inBox = b => b[2] > box[0] && b[0] < box[2] && b[3] > box[1] && b[1] < box[3];
+  const hs = [], vs = [];
+  for (let d = 0; d < 4; d++) for (const c of world.cars[d]) {
+    const b = carBox(c, d);
+    if (inBox(b)) (d < 2 ? hs : vs).push([c, b]);
+  }
+  for (const [a, A] of hs) for (const [b, B] of vs) {
+    if (A[2] > B[0] && A[0] < B[2] && A[3] > B[1] && A[1] < B[3]) {
+      a.crash = b.crash = true;
+      a.rot = rand(-.3, .3); b.rot = rand(-.3, .3);
+      const x = (Math.max(A[0], B[0]) + Math.min(A[2], B[2])) / 2;
+      const y = (Math.max(A[1], B[1]) + Math.min(A[3], B[3])) / 2;
+      crashFX(x, y);
+      die('crash');
+      return;
+    }
+  }
+}
+function crashFX(x, y) {
+  for (let i = 0; i < 14; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(90, 240);
+    world.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60, t: 0, life: rand(.5, .9), r: rand(4, 8), c: pick(['#ffe08a', '#f6c94c', '#fffaf3', '#f7a9a0']), star: Math.random() < .6 });
+  }
+  world.parts.push({ ring: 1, x, y, t: 0, life: .6 });
+  popText(x, y - 40, '碰！', '#d9534f', 34);
+}
+
+// 主畫面：自動輪流放行，當作背景
+function menuAI(dt) {
+  world.phaseT += dt;
+  const dur = [3.2, 1.7, 3.2, 1.7][world.phase];
+  if (world.phaseT > dur) { world.phaseT = 0; world.phase = (world.phase + 1) % 4; }
+  if (world.phase === 0 || world.phase === 2) {
+    if (world.phaseT < 2.1) {
+      const ds = world.phase === 0 ? [0, 1] : [2, 3];
+      for (const d of ds) {
+        const c = world.cars[d].find(c => !c.go);
+        if (c && c.s > LANES[d].stop - 160) release(d, true);
+        if (c) world.light[d] = Math.max(world.light[d], .1);
+      }
+    }
+  }
+}
+
+/* ========== 繪圖：場景 ========== */
+function drawHouse(h) {
+  const { x, y } = h;
+  ell(x, y + 36, 50, 7, 'rgba(60,40,30,.12)');
+  fillRR(x - 44, y - 30, 88, 66, 12, h.c);
+  ctx.fillStyle = h.roof;
+  ctx.beginPath();
+  ctx.moveTo(x - 56, y - 24); ctx.quadraticCurveTo(x - 58, y - 32, x - 50, y - 36);
+  ctx.lineTo(x - 8, y - 68); ctx.quadraticCurveTo(x, y - 74, x + 8, y - 68);
+  ctx.lineTo(x + 50, y - 36); ctx.quadraticCurveTo(x + 58, y - 32, x + 56, y - 24);
+  ctx.closePath(); ctx.fill();
+  fillRR(x - 38, y - 16, 22, 20, 6, '#e9f5fb');
+  fillRR(x + 14, y + 4, 22, 32, 9, h.door);
+  circ(x + 31, y + 21, 2, '#ffe08a');
+  moodFace(x - 1, y - 8, .9, 0);
+}
+function drawTree(t) {
+  ell(t.x, t.y + 26, 22, 5, 'rgba(60,40,30,.12)');
+  fillRR(t.x - 5, t.y + 2, 10, 24, 4, '#b88d6a');
+  circ(t.x - 11, t.y - 4, 15, '#8cc672'); circ(t.x + 11, t.y - 4, 15, '#8cc672');
+  circ(t.x, t.y - 16, 18, '#9fd38a');
+}
+function drawDeco(d) {
+  if (d.k === 0) {
+    for (let a = 0; a < 5; a++) circ(d.x + Math.cos(a * 1.2566) * 4.3, d.y + Math.sin(a * 1.2566) * 4.3, 3.4, d.c);
+    circ(d.x, d.y, 2.5, '#ffe08a');
+  } else if (d.k === 1) {
+    ctx.fillStyle = '#9fd38a';
+    ctx.beginPath();
+    const tx = d.x, ty = d.y;
+    ctx.moveTo(tx - 8, ty); ctx.quadraticCurveTo(tx - 6, ty - 10, tx - 3, ty - 2);
+    ctx.quadraticCurveTo(tx, ty - 14, tx + 3, ty - 2); ctx.quadraticCurveTo(tx + 6, ty - 10, tx + 8, ty);
+    ctx.closePath(); ctx.fill();
+  } else {
+    circ(d.x - 5, d.y, 2, '#b5d896'); circ(d.x + 7, d.y + 6, 1.6, '#b5d896');
+  }
+}
+function drawRoads() {
+  const x0 = VB.x0 - 4, x1 = VB.x1 + 4, y0 = VB.y0 - 4, y1 = VB.y1 + 4;
+  // 人行道邊
+  ctx.fillStyle = '#e8ded2';
+  ctx.fillRect(x0, CY - R - 8, x1 - x0, 2 * R + 16);
+  ctx.fillRect(CX - R - 8, y0, 2 * R + 16, y1 - y0);
+  ctx.fillStyle = '#aea8ba';
+  ctx.fillRect(x0, CY - R, x1 - x0, 2 * R);
+  ctx.fillRect(CX - R, y0, 2 * R, y1 - y0);
+  // 中線虛線
+  const dash = (ax, ay, bx, by) => {
+    const len = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / len, uy = (by - ay) / len;
+    for (let k = 0; k < len; k += 40) {
+      const sx = ax + ux * k, sy = ay + uy * k;
+      if (ux) fillRR(sx, sy - 2, 22, 4, 2, '#f3efe6'); else fillRR(sx - 2, sy, 4, 22, 2, '#f3efe6');
+    }
+  };
+  dash(CX - R - 34, CY, Math.floor(x0 / 40) * 40 - 40, CY);
+  dash(CX + R + 12, CY, x1 + 40, CY);
+  dash(CX, CY - R - 34, CX, Math.floor(y0 / 40) * 40 - 40);
+  dash(CX, CY + R + 12, CX, y1 + 40);
+  // 斑馬線
+  for (let k = -R + 5; k < R - 4; k += 13) {
+    fillRR(CX - R - 18, CY + k, 13, 8, 2, '#f3efe6');
+    fillRR(CX + R + 5, CY + k, 13, 8, 2, '#f3efe6');
+    fillRR(CX + k, CY - R - 18, 8, 13, 2, '#f3efe6');
+    fillRR(CX + k, CY + R + 5, 8, 13, 2, '#f3efe6');
+  }
+  // 停止線（只畫在進入路口的那一側）
+  ctx.fillStyle = '#fffaf3';
+  ctx.fillRect(CX - R - 26, CY + 2, 4, R - 4);
+  ctx.fillRect(CX + R + 22, CY - R + 2, 4, R - 4);
+  ctx.fillRect(CX - R + 2, CY - R - 26, R - 4, 4);
+  ctx.fillRect(CX + 2, CY + R + 22, R - 4, 4);
+}
+// 紅綠燈：四個角各一支
+const LIGHTS = [
+  { d: 0, x: CX - R - 30, y: CY + R + 36 },
+  { d: 1, x: CX + R + 30, y: CY - R - 16 },
+  { d: 2, x: CX - R - 30, y: CY - R - 16 },
+  { d: 3, x: CX + R + 30, y: CY + R + 36 },
+];
+function drawLight(L) {
+  const green = world.light[L.d] > 0;
+  const { x, y } = L;
+  ell(x, y + 34, 10, 3, 'rgba(60,40,30,.15)');
+  fillRR(x - 2.5, y + 6, 5, 28, 2.5, '#8b8595');
+  fillRR(x - 12, y - 28, 24, 40, 9, '#6b6578');
+  circ(x, y - 17, 7, green ? '#7a7388' : '#ff6b5e');
+  circ(x, y + 1, 7, green ? '#7ddc6a' : '#7a7388');
+  if (green) circ(x, y + 1, 11, 'rgba(125,220,106,.25)');
+  else circ(x, y - 17, 11, 'rgba(255,107,94,.2)');
+}
+function wheel(x, y) { circ(x, y, 8, '#5b5470'); circ(x, y, 3.2, '#d9d3e0'); }
+// 青蛙過馬路的車子（側面），依方向旋轉
+function drawVehicle(v, d, mood) {
+  const [cx, cy] = carCenter(v, d);
+  const L = v.L0, h = L / 2, col = v.col;
+  ctx.save();
+  let jx = 0, jy = 0;
+  if (mood === 2 && !v.go) { jx = (Math.random() - .5) * 2.4; jy = (Math.random() - .5) * 2.4; }
+  ctx.translate(cx + jx, cy + jy);
+  // 影子
+  const hl = v.len / 2;
+  if (LANES[d].h) fillRR(-hl + 5, -HALF_W + 9, v.len - 10, HALF_W * 2, 13, 'rgba(60,40,30,.15)');
+  else fillRR(-HALF_W + 3, -hl + 9, HALF_W * 2, v.len - 10, 13, 'rgba(60,40,30,.15)');
+  if (d === 2) ctx.rotate(Math.PI / 2);
+  else if (d === 3) ctx.rotate(-Math.PI / 2);
+  if (v.rot) ctx.rotate(v.rot);
+  if (d === 1) ctx.scale(-1, 1);
+  ctx.scale(K, K);
+  ctx.translate(0, 2);
+  if (v.kind === 'car') {
+    fillRR(-h + 10, -25, L * .56, 26, 11, col);
+    fillRR(-h + 17, -20, L * .56 - 15, 13, 5, '#e9f5fb');
+    fillRR(-h, -7, L, 25, 11, col);
+    fillRR(-h, 9, L, 6, 3, mixHex(col, '#000000', .1));
+    wheel(-h + 18, 18); wheel(h - 18, 18);
+    circ(h - 4, 1, 3.5, '#ffe08a');
+    moodFace(h - 24, 2, .9, mood);
+  } else if (v.kind === 'truck') {
+    const lt = mixHex(col, '#ffffff', .5);
+    fillRR(-h, -30, L * .64, 42, 9, lt);
+    ctx.strokeStyle = mixHex(lt, '#000000', .1); ctx.lineWidth = 2;
+    for (let k = 1; k < 4; k++) { ctx.beginPath(); ctx.moveTo(-h + k * L * .16, -24); ctx.lineTo(-h + k * L * .16, 6); ctx.stroke(); }
+    fillRR(h - L * .34, -20, L * .34, 38, 11, col);
+    fillRR(h - L * .34 + 8, -15, L * .34 - 22, 12, 4, '#e9f5fb');
+    fillRR(-h, 8, L, 8, 4, '#8b8595');
+    wheel(-h + 20, 18); wheel(-h + 46, 18); wheel(h - 20, 18);
+    circ(h - 4, 4, 3.5, '#ffe08a');
+    moodFace(h - L * .17, 5, .85, mood);
+  } else {
+    fillRR(-h, -27, L, 44, 13, col);
+    for (let k = 0; k < 4; k++) fillRR(-h + 12 + k * 30, -20, 22, 14, 4, '#e9f5fb');
+    fillRR(h - 34, -20, 26, 14, 4, '#e9f5fb');
+    fillRR(-h, 4, L, 5, 2, '#fffaf3');
+    wheel(-h + 26, 18); wheel(h - 30, 18);
+    circ(h - 4, 8, 3.5, '#ffe08a');
+    moodFace(h - 21, -1, .85, mood);
+  }
+  ctx.restore();
+}
+function carMood(c) {
+  if (c.crash) return 3;
+  if (c.angry) return 2;
+  if (c.go || G.state === 'menu') return 0;
+  const k = c.wait / patience(G.t || 0);
+  return k > .78 ? 2 : k > .45 ? 1 : 0;
+}
+// 等待的計時小圓餅
+function drawPatience(d) {
+  if (G.state !== 'play') return;
+  const c = world.cars[d].find(c => !c.go);
+  if (!c || c.wait <= 0) return;
+  const k = clamp(c.wait / patience(G.t), 0, 1);
+  if (k < .2) return;
+  const [cx, cy] = carCenter(c, d);
+  const off = [[0, 36], [0, -38], [-38, 0], [38, 0]][d];
+  const x = cx + off[0], y = cy + off[1];
+  const pulse = k > .78 ? 1 + .12 * Math.sin(world.t * 20) : 1;
+  circ(x, y, 13 * pulse, '#fffaf3');
+  ctx.beginPath(); ctx.moveTo(x, y);
+  ctx.arc(x, y, 10 * pulse, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
+  ctx.closePath();
+  ctx.fillStyle = k > .78 ? '#f07a6e' : k > .45 ? '#f6c94c' : '#8fd3b0';
+  ctx.fill();
+}
+// 畫面外還在排隊的車
+function drawPending(d) {
+  const n = world.pend[d];
+  if (!n) return;
+  const pos = [
+    [VB.x0 + 34, CY + R + 26], [VB.x1 - 34, CY - R - 26],
+    [CX - R - 34, Math.max(VB.y0, 0) + 150], [CX + R + 34, VB.y1 - 40],
+  ][d];
+  const [x, y] = pos;
+  const hot = n >= JAM_MAX - 1;
+  const s = hot ? 1 + .1 * Math.sin(world.t * 16) : 1;
+  fillRR(x - 28 * s, y - 15 * s, 56 * s, 30 * s, 15 * s, hot ? '#f07a6e' : n >= 3 ? '#f6c94c' : '#fffaf3');
+  ctx.fillStyle = hot ? '#fff' : '#6b4a3a';
+  ctx.font = `900 ${Math.round(16 * s)}px "PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(`+${n} 台`, x, y + 1);
+}
+function starPath(x, y, r1, r2) {
+  ctx.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 ? r2 : r1, a = (k * 36 - 90) * Math.PI / 180;
+    if (k) ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else ctx.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+  }
+  ctx.closePath();
+}
+function drawParts(dt) {
+  const keep = [];
+  for (const p of world.parts) {
+    p.t += dt;
+    if (p.t >= p.life) continue;
+    keep.push(p);
+    if (p.ring) {
+      const k = p.t / p.life;
+      ctx.strokeStyle = `rgba(255,224,138,${(.9 * (1 - k)).toFixed(2)})`; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 14 + 50 * k, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      p.vy += 300 * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      ctx.globalAlpha = 1 - p.t / p.life;
+      if (p.star) { starPath(p.x, p.y, p.r * 1.4, p.r * .6); ctx.fillStyle = p.c; ctx.fill(); }
+      else circ(p.x, p.y, p.r, p.c);
+      ctx.globalAlpha = 1;
+    }
+  }
+  world.parts = keep;
+}
+
+function render(dt) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#c4e1a5';
+  ctx.fillRect(0, 0, cvs.width, cvs.height);
+  if (!world) return;
+  const sx = G.shake > .2 ? (Math.random() - .5) * G.shake : 0;
+  const sy = G.shake > .2 ? (Math.random() - .5) * G.shake * .6 : 0;
+  ctx.setTransform(DPR * SC, 0, 0, DPR * SC, DPR * (OX + sx * SC), DPR * (OY + sy * SC));
+  for (const d of world.deco) if (d.x > VB.x0 - 20 && d.x < VB.x1 + 20 && d.y > VB.y0 - 20 && d.y < VB.y1 + 20) drawDeco(d);
+  drawRoads();
+  // 房子、樹、紅綠燈、車子依高度排序，前面的蓋住後面的
+  const items = [];
+  HOUSES.forEach(h => items.push([h.y + 36, () => drawHouse(h)]));
+  TREES.forEach(t => items.push([t.y + 26, () => drawTree(t)]));
+  LIGHTS.forEach(L => items.push([L.y + 34, () => drawLight(L)]));
+  for (let d = 0; d < 4; d++) for (const c of world.cars[d]) {
+    const [, y] = carCenter(c, d);
+    const bottom = LANES[d].h ? y + 20 : y + c.len / 2;
+    items.push([bottom + (c.crash ? 200 : 0), () => drawVehicle(c, d, carMood(c))]);
+  }
+  items.sort((a, b) => a[0] - b[0]).forEach(it => it[1]());
+  for (let d = 0; d < 4; d++) drawPatience(d);
+  for (let d = 0; d < 4; d++) drawPending(d);
+  drawParts(dt);
+  // 遊戲區外面稍微變暗
+  ctx.fillStyle = 'rgba(74,52,40,.08)';
+  if (VB.x0 < 0) ctx.fillRect(VB.x0 - 4, VB.y0 - 4, -VB.x0 + 4, VB.y1 - VB.y0 + 8);
+  if (VB.x1 > 540) ctx.fillRect(540, VB.y0 - 4, VB.x1 - 540 + 4, VB.y1 - VB.y0 + 8);
+}
+
+/* ========== SVG 圖層 ========== */
+const Ly = {};
+['hud', 'fx', 'overlay', 'cert', 'toast'].forEach(n => Ly[n] = el('g', {}, svg));
+Ly.fx.classList.add('nopoint'); Ly.toast.classList.add('nopoint');
+const H = {};
+let G = { state: 'boot', paused: false, runId: 0, shake: 0, t: 0 };
+
+function dotBG(parent) {
+  el('rect', Object.assign({ fill: '#fdf3e7' }, FULL), parent);
+  el('rect', Object.assign({ fill: 'url(#dots)' }, FULL), parent);
+}
+function card(parent, x, y, w, h, fill = '#fffaf3', edge = '#ecd9c4') {
+  el('rect', { x, y: y + 8, width: w, height: h, rx: 26, fill: edge }, parent);
+  return el('rect', { x, y, width: w, height: h, rx: 26, fill, stroke: edge, 'stroke-width': 3 }, parent);
+}
+function button(parent, x, y, w, h, color, shade, label, onClick, txt = '#fff') {
+  const g = el('g', { transform: `translate(${x},${y})`, class: 'btn' }, parent);
+  el('rect', { y: 7, width: w, height: h, rx: h / 2, fill: shade }, g);
+  const f = el('g', { class: 'face' }, g);
+  el('rect', { width: w, height: h, rx: h / 2, fill: color }, f);
+  el('text', { x: w / 2, y: h / 2 + (h > 60 ? 10 : 8), 'text-anchor': 'middle', 'font-size': h > 60 ? 28 : 22, 'font-weight': 900, fill: txt, text: label }, f);
+  g.addEventListener('click', e => { e.stopPropagation(); unlockAudio(); sfx.click(); onClick(); });
+  g.addEventListener('pointerdown', e => e.stopPropagation());
+  g.addEventListener('pointerup', e => e.stopPropagation());
+  return g;
+}
+function star(parent, x, y, r1, r2, fill, extra = {}) {
+  const pts = [];
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 ? r2 : r1, a = (k * 36 - 90) * Math.PI / 180;
+    pts.push((x + Math.cos(a) * r).toFixed(1) + ',' + (y + Math.sin(a) * r).toFixed(1));
+  }
+  return el('polygon', Object.assign({ points: pts.join(' '), fill }, extra), parent);
+}
+function stopAll(g) {
+  ['pointerdown', 'pointerup'].forEach(t => g.addEventListener(t, e => e.stopPropagation()));
+}
+const audioToggles = [];
+function makeAudioToggle(parent, x, y, kind) {
+  const g = el('g', { transform: `translate(${x},${y})`, class: 'btn' }, parent);
+  el('circle', { r: 23, fill: 'transparent' }, g);
+  const bg = el('circle', { r: 19 }, g);
+  const ink = '#6b4a3a';
+  if (kind === 'music') {
+    el('path', { d: 'M -4 7 L -4 -9 L 8 -11 L 8 4', fill: 'none', stroke: ink, 'stroke-width': 2.4, 'stroke-linejoin': 'round' }, g);
+    el('ellipse', { cx: -7, cy: 7, rx: 4, ry: 3.2, fill: ink }, g);
+    el('ellipse', { cx: 5, cy: 4.5, rx: 4, ry: 3.2, fill: ink }, g);
+  } else {
+    el('path', { d: 'M -10 -4 L -5 -4 L 1 -9 L 1 9 L -5 4 L -10 4 Z', fill: ink }, g);
+    el('path', { d: 'M 5 -5 Q 9 0 5 5 M 8 -8 Q 14 0 8 8', fill: 'none', stroke: ink, 'stroke-width': 2, 'stroke-linecap': 'round' }, g);
+  }
+  const slash = el('line', { x1: -12, y1: -12, x2: 12, y2: 12, stroke: '#d9534f', 'stroke-width': 3.5, 'stroke-linecap': 'round' }, g);
+  const t = { g, bg, slash, kind };
+  audioToggles.push(t); refreshToggle(t);
+  g.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); toggleAudio(kind); });
+  g.addEventListener('pointerup', e => e.stopPropagation());
+}
+function refreshToggle(t) {
+  const on = t.kind === 'music' ? musicOn() : sfxOn();
+  t.bg.setAttribute('fill', on ? '#f6c94c' : '#e2d3c4');
+  t.slash.style.display = on ? 'none' : '';
+}
+function toggleAudio(kind) {
+  const i = kind === 'music' ? 0 : 1;
+  SAVE.a[i] = SAVE.a[i] ? 0 : 1; persist();
+  for (let j = audioToggles.length - 1; j >= 0; j--) {
+    if (!audioToggles[j].g.isConnected) audioToggles.splice(j, 1); else refreshToggle(audioToggles[j]);
+  }
+  unlockAudio();
+  if (kind === 'sfx' && sfxOn()) sfx.click();
+}
+
+/* SVG 版的車子、紅綠燈（證書、結算、排行榜用） */
+function svgFace(g, x, y, s, mood) {
+  if (mood === 3) {
+    [-6, 6].forEach(ex => el('path', { d: `M ${x + ex * s - 2.4 * s} ${y - 2.4 * s} L ${x + ex * s + 2.4 * s} ${y + 2.4 * s} M ${x + ex * s + 2.4 * s} ${y - 2.4 * s} L ${x + ex * s - 2.4 * s} ${y + 2.4 * s}`, stroke: INK, 'stroke-width': 1.8 * s, 'stroke-linecap': 'round' }, g));
+    el('ellipse', { cx: x, cy: y + 5 * s, rx: 2.2 * s, ry: 2 * s, fill: INK }, g);
+    return;
+  }
+  [-1, 1].forEach(k => {
+    el('circle', { cx: x + 6 * s * k, cy: y, r: 2.4 * s, fill: INK }, g);
+    el('ellipse', { cx: x + 10.5 * s * k, cy: y + 4.5 * s, rx: 3.2 * s, ry: 2 * s, fill: mood === 2 ? '#f07a6e' : '#f7a9a0' }, g);
+  });
+  if (mood === 2) {
+    el('path', { d: `M ${x - 3 * s} ${y + 6.2 * s} Q ${x} ${y + 3.5 * s} ${x + 3 * s} ${y + 6.2 * s} M ${x - 9 * s} ${y - 5.5 * s} L ${x - 3.5 * s} ${y - 3.5 * s} M ${x + 9 * s} ${y - 5.5 * s} L ${x + 3.5 * s} ${y - 3.5 * s}`, fill: 'none', stroke: INK, 'stroke-width': 1.6 * s, 'stroke-linecap': 'round' }, g);
+  } else {
+    el('path', { d: `M ${x - 3.2 * s} ${y + 3.5 * s} Q ${x} ${y + 6.4 * s} ${x + 3.2 * s} ${y + 3.5 * s}`, fill: 'none', stroke: INK, 'stroke-width': 1.7 * s, 'stroke-linecap': 'round' }, g);
+  }
+}
+function svgCar(p, x, y, sc, col, mood = 0, flip = false) {
+  const g = el('g', { transform: `translate(${x},${y}) scale(${flip ? -sc : sc},${sc})` }, p);
+  el('ellipse', { cx: 0, cy: 23, rx: 36, ry: 5, fill: '#4a3428', opacity: .15 }, g);
+  el('rect', { x: -32, y: -25, width: 47, height: 26, rx: 11, fill: col }, g);
+  el('rect', { x: -25, y: -20, width: 32, height: 13, rx: 5, fill: '#e9f5fb' }, g);
+  el('rect', { x: -42, y: -7, width: 84, height: 25, rx: 11, fill: col }, g);
+  el('rect', { x: -42, y: 9, width: 84, height: 6, rx: 3, fill: mixHex(col, '#000000', .1) }, g);
+  [-24, 24].forEach(wx => { el('circle', { cx: wx, cy: 18, r: 8, fill: '#5b5470' }, g); el('circle', { cx: wx, cy: 18, r: 3.2, fill: '#d9d3e0' }, g); });
+  el('circle', { cx: 38, cy: 1, r: 3.5, fill: '#ffe08a' }, g);
+  svgFace(g, 18, 2, .9, mood);
+  return g;
+}
+function svgLight(p, x, y, sc, green) {
+  const g = el('g', { transform: `translate(${x},${y}) scale(${sc})` }, p);
+  el('rect', { x: -2.5, y: 6, width: 5, height: 34, rx: 2.5, fill: '#8b8595' }, g);
+  el('rect', { x: -12, y: -28, width: 24, height: 40, rx: 9, fill: '#6b6578' }, g);
+  el('circle', { cx: 0, cy: -17, r: 7, fill: green ? '#7a7388' : '#ff6b5e' }, g);
+  el('circle', { cx: 0, cy: 1, r: 7, fill: green ? '#7ddc6a' : '#7a7388' }, g);
+  return g;
+}
+
+/* ========== 使用說明（含動畫） ========== */
+const SIDE_COL = ['#f08a6c', '#7fb6e8', '#8fd3b0', '#f5a8c2'];   // 左、右、上、下
+const SIDE_LABEL = ['點左邊，左邊的車就出發', '點右邊，右邊的車就出發', '點上面，上面的車就出發', '點下面，下面的車就出發'];
+let helpAnimId = null;
+function stopHelp() { if (helpAnimId) { cancelAnimationFrame(helpAnimId); helpAnimId = null; } }
+function keyIcon(parent, x, y, label, color) {
+  const g = el('g', { transform: `translate(${x},${y})` }, parent);
+  el('rect', { x: -16, y: -16, width: 32, height: 32, rx: 9, fill: '#fffaf3', stroke: color, 'stroke-width': 3 }, g);
+  el('text', { y: 6, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 900, fill: '#6b4a3a', text: label }, g);
+  return g;
+}
+function showHelp() {
+  stopHelp();
+  clear(Ly.cert);
+  const o = el('g', {}, Ly.cert);
+  const dim = el('rect', Object.assign({ fill: '#4a3428', opacity: .6, class: 'btn' }, FULL), o);
+  dim.addEventListener('click', e => { e.stopPropagation(); sfx.click(); stopHelp(); clear(Ly.cert); });
+  stopAll(o);
+  const pg = el('g', {}, o);
+  tween(260, k => pg.setAttribute('transform', `translate(270,490) scale(${(.88 + .12 * k).toFixed(3)}) translate(-270,-490)`));
+  card(pg, 40, 150, 460, 700);
+  el('text', { x: 270, y: 206, 'text-anchor': 'middle', 'font-size': 28, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 4, text: '使用說明' }, pg);
+  el('line', { x1: 110, y1: 224, x2: 430, y2: 224, stroke: '#ecd9c4', 'stroke-width': 2 }, pg);
+
+  // 動畫區：迷你路口示意
+  const dg = el('g', { transform: 'translate(270,360)' }, pg);
+  fillRR(-120, -34, 240, 68, 14, '#aea8ba');
+  fillRR(-34, -120, 68, 240, 14, '#aea8ba');
+  function helpFillRR(x, y, w, h, r, c) {
+    const rc = el('rect', { x, y, width: w, height: h, rx: r, fill: c }, dg);
+    return rc;
+  }
+  const zoneBox = [[-120, -34, 86, 68], [34, -34, 86, 68], [-34, -120, 68, 86], [-34, 34, 68, 86]];
+  const zones = zoneBox.map((b, i) => helpFillRR(b[0], b[1], b[2], b[3], 13, SIDE_COL[i]));
+  zones.forEach(z => z.setAttribute('opacity', .1));
+  const ripple = el('circle', { r: 6, fill: '#fffaf3', opacity: 0 }, dg);
+  const ripple2 = el('circle', { r: 6, fill: 'none', stroke: '#fffaf3', 'stroke-width': 3, opacity: 0 }, dg);
+  const carWrap = el('g', {}, dg);
+  const ZONE_PT = [[-77, 0], [77, 0], [0, -77], [0, 77]];
+  const label = el('text', { x: 270, y: 522, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#6b4a3a', text: SIDE_LABEL[0] }, pg);
+  let helpStart = performance.now();
+  function helpFrame(now) {
+    const t = Math.max(0, (now - helpStart) / 1000);
+    const cyc = 1.5, total = cyc * 4;
+    const tt = ((t % total) + total) % total;
+    const idx = clamp(Math.floor(tt / cyc), 0, 3);
+    const lt = (tt - idx * cyc) / cyc;
+    zones.forEach((z, i) => z.setAttribute('opacity', i === idx ? (.3 + .25 * Math.sin(lt * Math.PI)) : .1));
+    const [zx, zy] = ZONE_PT[idx];
+    const rk = clamp(lt / .35, 0, 1);
+    if (lt < .4) {
+      ripple.setAttribute('opacity', (1 - rk) * .9); ripple.setAttribute('r', 4 + 5 * rk);
+      ripple.setAttribute('cx', zx); ripple.setAttribute('cy', zy);
+      ripple2.setAttribute('opacity', (1 - rk) * .7); ripple2.setAttribute('r', 6 + 20 * rk);
+      ripple2.setAttribute('cx', zx); ripple2.setAttribute('cy', zy);
+    } else { ripple.setAttribute('opacity', 0); ripple2.setAttribute('opacity', 0); }
+    clear(carWrap);
+    if (lt > .22 && lt < 1) {
+      const ck = clamp((lt - .22) / .68, 0, 1), col = SIDE_COL[idx];
+      if (idx === 0) svgCar(carWrap, lerp(-150, 150, ck), 0, .62, col, 0, false);
+      else if (idx === 1) svgCar(carWrap, lerp(150, -150, ck), 0, .62, col, 0, true);
+      else if (idx === 2) { const wg = el('g', { transform: 'rotate(90)' }, carWrap); svgCar(wg, lerp(-150, 150, ck), 0, .62, col); }
+      else { const wg = el('g', { transform: 'rotate(-90)' }, carWrap); svgCar(wg, lerp(-150, 150, ck), 0, .62, col); }
+    }
+    label.textContent = SIDE_LABEL[idx];
+    helpAnimId = requestAnimationFrame(helpFrame);
+  }
+  helpAnimId = requestAnimationFrame(helpFrame);
+
+  el('line', { x1: 110, y1: 548, x2: 430, y2: 548, stroke: '#ecd9c4', 'stroke-width': 2, 'stroke-dasharray': '5 5' }, pg);
+  el('text', { x: 270, y: 580, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#a08572', text: '方向鍵或 WASD：放行同一側的車' }, pg);
+
+  // 鍵盤示意（WASD）
+  const kw = el('g', { transform: 'translate(150,636)' }, pg);
+  keyIcon(kw, 0, -34, 'W', SIDE_COL[2]);
+  keyIcon(kw, -34, 0, 'A', SIDE_COL[0]);
+  keyIcon(kw, 0, 0, 'S', SIDE_COL[3]);
+  keyIcon(kw, 34, 0, 'D', SIDE_COL[1]);
+  el('text', { x: 0, y: 48, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 800, fill: '#a08572', text: 'WASD' }, kw);
+  // 鍵盤示意（方向鍵）
+  const ka = el('g', { transform: 'translate(390,636)' }, pg);
+  keyIcon(ka, 0, -34, '↑', SIDE_COL[2]);
+  keyIcon(ka, -34, 0, '←', SIDE_COL[0]);
+  keyIcon(ka, 0, 0, '↓', SIDE_COL[3]);
+  keyIcon(ka, 34, 0, '→', SIDE_COL[1]);
+  el('text', { x: 0, y: 48, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 800, fill: '#a08572', text: '方向鍵' }, ka);
+
+  button(pg, 170, 760, 200, 56, '#6dbb6a', '#4f9550', '我知道了', () => { stopHelp(); clear(Ly.cert); });
+}
+
+/* ========== 主畫面 ========== */
+function showMenu() {
+  G = { state: 'menu', paused: false, runId: G.runId + 1, shake: 0, score: 0, t: 0 };
+  setMusic('menu');
+  stopHelp();
+  [Ly.hud, Ly.fx, Ly.overlay, Ly.cert, Ly.toast].forEach(clear);
+  newWorld();
+  const o = Ly.overlay;
+  card(o, 60, 46, 420, 150);
+  el('rect', { x: 76, y: 60, width: 388, height: 122, rx: 18, fill: 'none', stroke: '#f6c94c', 'stroke-width': 2, 'stroke-dasharray': '7 6' }, o);
+  // 標題旁的小紅綠燈
+  const tl = el('g', { transform: 'translate(104,118)' }, o);
+  el('rect', { x: -11, y: -34, width: 22, height: 50, rx: 10, fill: '#6b6578' }, tl);
+  el('circle', { cx: 0, cy: -21, r: 7, fill: '#ff6b5e' }, tl);
+  el('circle', { cx: 0, cy: 2, r: 7, fill: '#7ddc6a' }, tl);
+  el('text', { x: 284, y: 132, 'text-anchor': 'middle', 'font-size': 50, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 3, text: '紅綠燈路口' }, o);
+  const sub = el('g', { transform: 'translate(284,166)' }, o);
+  el('rect', { x: -78, y: -20, width: 156, height: 30, rx: 15, fill: '#f08a6c' }, sub);
+  el('text', { x: 0, y: 2, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 900, fill: '#fff', 'letter-spacing': 4, text: '無限車潮' }, sub);
+  // 紀錄
+  card(o, 70, 640, 400, 62);
+  el('line', { x1: 270, y1: 654, x2: 270, y2: 688, stroke: '#ecd9c4', 'stroke-width': 2 }, o);
+  el('text', { x: 170, y: 663, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#a08572', text: '最佳紀錄' }, o);
+  el('text', { x: 170, y: 690, 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 900, fill: '#6b4a3a', text: SAVE.b ? `${SAVE.b} 台` : '還沒玩過' }, o);
+  el('text', { x: 370, y: 663, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#a08572', text: '累計放行' }, o);
+  el('text', { x: 370, y: 690, 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 900, fill: '#6b4a3a', text: `${SAVE.t} 台` }, o);
+  button(o, 70, 720, 400, 72, '#6dbb6a', '#4f9550', '開始', startGame);
+  button(o, 70, 804, 400, 38, '#fffaf3', '#ecd9c4', '使用說明', showHelp, '#a08572');
+  const got = SAVE.c.filter(Boolean).length;
+  button(o, 70, 858, 192, 54, '#f6c94c', '#d4a52b', `證書 ${got}/3`, showCertList, '#6b4a3a');
+  button(o, 278, 858, 192, 54, '#fffaf3', '#ecd9c4', '排行榜', showRank, '#6b4a3a');
+  makeAudioToggle(o, 446, 24, 'music');
+  makeAudioToggle(o, 496, 24, 'sfx');
+  el('text', { x: 270, y: 950, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#6b4a3a', stroke: '#fffaf3', 'stroke-width': 3, 'paint-order': 'stroke', text: VERSION }, o);
+}
+
+/* ========== 遊戲中 HUD ========== */
+const HEART_D = 'M 0 9 C -14 0 -15 -12 -7 -14 C -3 -15 0 -12 0 -9 C 0 -12 3 -15 7 -14 C 15 -12 14 0 0 9 Z';
+function buildHUD() {
+  clear(Ly.hud);
+  const h = Ly.hud;
+  H.hearts = [0, 1, 2].map(i => {
+    const g = el('g', { transform: `translate(${36 + i * 38},48)` }, h);
+    el('path', { d: HEART_D, fill: '#f08a8a', stroke: '#fffaf3', 'stroke-width': 3, 'paint-order': 'stroke', transform: 'scale(1.25)' }, g);
+    return g;
+  });
+  H.scoreG = el('g', { transform: 'translate(270,78)' }, h);
+  H.score = el('text', { 'text-anchor': 'middle', 'font-size': 60, 'font-weight': 900, fill: '#fff', stroke: '#6b4a3a', 'stroke-width': 7, 'paint-order': 'stroke', 'stroke-linejoin': 'round', text: '0' }, H.scoreG);
+  H.best = el('text', { x: 270, y: 108, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 900, fill: '#6b4a3a', stroke: '#fffaf3', 'stroke-width': 4, 'paint-order': 'stroke', text: SAVE.b ? `最佳 ${SAVE.b} 台` : '' }, h);
+  const pb = el('g', { transform: 'translate(496,48)', class: 'btn' }, h);
+  el('circle', { r: 27, fill: 'transparent' }, pb);
+  el('circle', { r: 21, fill: '#fffaf3', stroke: '#ecd9c4', 'stroke-width': 2.5 }, pb);
+  el('rect', { x: -7, y: -9, width: 5, height: 18, rx: 2, fill: '#6b4a3a' }, pb);
+  el('rect', { x: 2, y: -9, width: 5, height: 18, rx: 2, fill: '#6b4a3a' }, pb);
+  pb.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); setPause(true); });
+  pb.addEventListener('pointerup', e => e.stopPropagation());
+}
+function updateHUD(pop) {
+  if (!H.score || !H.score.isConnected) return;
+  H.score.textContent = G.score;
+  H.hearts.forEach((g, i) => g.firstChild.setAttribute('fill', i < G.hearts ? '#f08a8a' : '#e2d3c4'));
+  if (pop) tween(200, k => H.scoreG.setAttribute('transform', `translate(270,78) scale(${(1 + .16 * Math.sin(k * Math.PI)).toFixed(3)})`), t => t);
+}
+function loseHeart() {
+  G.hearts--;
+  sfx.heart();
+  const g = H.hearts && H.hearts[G.hearts];
+  if (g) {
+    const tf = g.getAttribute('transform');
+    tween(400, k => g.setAttribute('transform', `${tf} scale(${(1 + .5 * Math.sin(k * Math.PI)).toFixed(3)})`), t => t)
+      .then(() => g.setAttribute('transform', tf));
+  }
+  updateHUD();
+  if (G.hearts <= 0) die('angry');
+}
+
+/* ========== 遊戲流程 ========== */
+function startGame() {
+  G = {
+    state: 'play', paused: false, runId: G.runId + 1, shake: 0, t: 0,
+    score: 0, hearts: 3, newCerts: [], prevBest: SAVE.b, recToast: false,
+  };
+  SAVE.p++; persist();
+  stopHelp();
+  [Ly.hud, Ly.fx, Ly.overlay, Ly.cert, Ly.toast].forEach(clear);
+  newWorld();
+  buildHUD();
+  updateHUD();
+  setMusic('game');
+  sfx.start();
+  if (SAVE.p <= 3) setTimeout(() => { if (G.state === 'play') toast('點一下車子那一側放行', '#6dbb6a'); }, 500);
+}
+function gainScore() {
+  G.score++;
+  const s = G.score;
+  SAVE.t++;
+  updateHUD(true);
+  sfx.pass(s);
+  if (s % 25 === 0) { sfx.mile(); popText(CX, CY - 90, `${s} 台`, '#4f9550', 30); }
+  if (!G.recToast && G.prevBest > 0 && s > G.prevBest) { G.recToast = true; setTimeout(sfx.record, 120); toast('創新高', '#f6c94c'); }
+  CERTS.forEach((ct, i) => {
+    if (!SAVE.c[i] && s >= ct.need) {
+      SAVE.c[i] = todayNum(); G.newCerts.push(i);
+      setTimeout(sfx.cert, 200);
+      toast(`獲得證書：${ct.title}`, ct.color);
+    }
+  });
+  if (s % 5 === 0 || G.newCerts.length) persist();
+  music.bpm = 126 + Math.min(24, Math.floor(s / 25) * 3);
+}
+function die(reason) {
+  if (G.state !== 'play') return;
+  G.state = 'dying';
+  G.reason = reason;
+  setMusic(null);
+  if (reason === 'crash') { sfx.crash(); G.shake = 14; }
+  else if (reason === 'jam') { sfx.jam(); G.shake = 6; }
+  else { G.shake = 6; }
+  const rid = G.runId;
+  setTimeout(() => { if (G.runId === rid) gameOver(reason); }, 1400);
+}
+function gameOver(reason) {
+  if (G.state !== 'dying') return;
+  G.state = 'over';
+  const s = G.score;
+  if (s > SAVE.b) SAVE.b = s;
+  if (s > 0) {
+    SAVE.r.push([s, todayNum()]);
+    SAVE.r.sort((a, b) => b[0] - a[0]);
+    SAVE.r = SAVE.r.slice(0, 5);
+  }
+  persist();
+  sfx.over();
+  showResult(reason);
+}
+
+/* ========== 特效（SVG 文字） ========== */
+function popText(x, y, text, color, size = 26) {
+  const g = el('g', { transform: `translate(${x},${y})` }, Ly.fx);
+  const t = el('text', { 'text-anchor': 'middle', 'font-size': size, 'font-weight': 900, fill: color, stroke: '#fffaf3', 'stroke-width': 6, 'paint-order': 'stroke', text }, g);
+  tween(800, k => {
+    g.setAttribute('transform', `translate(${x},${(y - 34 * k).toFixed(1)})`);
+    t.setAttribute('opacity', k < .6 ? 1 : (1 - (k - .6) / .4).toFixed(2));
+  }, t => t).then(() => g.remove());
+}
+let toastY = 0;
+function toast(text, color) {
+  if (!text) return;
+  const y = 170 + (toastY++ % 3) * 54;
+  const g = el('g', { transform: `translate(270,${y})` }, Ly.toast);
+  const w = text.length * 19 + 56;
+  el('rect', { x: -w / 2, y: -23, width: w, height: 46, rx: 23, fill: '#fffaf3', stroke: color, 'stroke-width': 3 }, g);
+  star(g, -w / 2 + 25, 0, 11, 5, color);
+  el('text', { x: 12, y: 7, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 900, fill: '#6b4a3a', text }, g);
+  tween(250, k => g.setAttribute('opacity', k));
+  setTimeout(() => tween(300, k => g.setAttribute('opacity', 1 - k)).then(() => { g.remove(); toastY = Math.max(0, toastY - 1); }), 1700);
+}
+
+/* ========== 暫停 ========== */
+function setPause(on) {
+  if (G.state !== 'play') return;
+  if (on === G.paused) return;
+  G.paused = on;
+  music.duck = on ? .3 : 1; musicSync();
+  const old = document.getElementById('pauseLayer');
+  if (old) old.remove();
+  if (!on) return;
+  const o = el('g', { id: 'pauseLayer' }, Ly.overlay);
+  el('rect', Object.assign({ fill: '#4a3428', opacity: .55 }, FULL), o);
+  card(o, 90, 290, 360, 370);
+  el('text', { x: 270, y: 356, 'text-anchor': 'middle', 'font-size': 34, 'font-weight': 900, fill: '#6b4a3a', text: '休息一下' }, o);
+  el('text', { x: 270, y: 388, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 700, fill: '#a08572', text: `目前放行 ${G.score} 台` }, o);
+  makeAudioToggle(o, 238, 428, 'music');
+  makeAudioToggle(o, 302, 428, 'sfx');
+  button(o, 130, 470, 280, 60, '#6dbb6a', '#4f9550', '繼續', () => setPause(false));
+  button(o, 130, 554, 280, 56, '#f1e4d6', '#dcc8b3', '回主畫面', () => { G.paused = false; music.duck = 1; showMenu(); }, '#a08572');
+  stopAll(o);
+}
+
+/* ========== 結算 ========== */
+function showResult(reason) {
+  G.state = 'result';
+  clear(Ly.hud);
+  const s = G.score;
+  const isRecord = s > 0 && s > (G.prevBest || 0);
+  const o = Ly.overlay;
+  clear(o); clear(Ly.toast);
+  el('rect', Object.assign({ fill: '#4a3428', opacity: .45 }, FULL), o);
+  const pg = el('g', {}, o);
+  tween(320, k => pg.setAttribute('transform', `translate(0,${(60 * (1 - k)).toFixed(1)})`));
+  card(pg, 40, 190, 460, 560);
+  el('text', { x: 270, y: 250, 'text-anchor': 'middle', 'font-size': 32, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 4, text: '遊戲結束' }, pg);
+  const rs = el('g', { transform: 'translate(270,288)' }, pg);
+  const msg = REASON[reason] || '';
+  const bw = msg.length * 17 + 40;
+  el('rect', { x: -bw / 2, y: -19, width: bw, height: 34, rx: 17, fill: reason === 'crash' ? '#fde3e0' : reason === 'jam' ? '#fff1c9' : '#ffe8d6' }, rs);
+  el('text', { x: 0, y: 5, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 900, fill: reason === 'crash' ? '#d9534f' : reason === 'jam' ? '#9a6b0c' : '#d26a3a', text: msg }, rs);
+  // 插圖
+  const ill = el('g', {}, pg);
+  el('ellipse', { cx: 270, cy: 470, rx: 78, ry: 12, fill: '#e3f0d4' }, ill);
+  svgCar(ill, 270, 440, 1.25, pick(CAR_COLS), reason === 'crash' ? 3 : 2);
+  if (reason === 'crash') { star(ill, 318, 392, 14, 6, '#f6c94c'); star(ill, 226, 384, 10, 4, '#ffe08a'); }
+  el('text', { x: 118, y: 404, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#a08572', text: '放行' }, pg);
+  const big = el('text', { x: 118, y: 452, 'text-anchor': 'middle', 'font-size': 52, 'font-weight': 900, fill: '#4f9550', text: s }, pg);
+  el('tspan', { 'font-size': 20, dx: 4, text: '台' }, big);
+  el('text', { x: 422, y: 404, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#a08572', text: '撐了' }, pg);
+  el('text', { x: 422, y: 452, 'text-anchor': 'middle', 'font-size': 40, 'font-weight': 900, fill: '#6b4a3a', text: fmtT(G.t) }, pg);
+  if (isRecord) {
+    const ng = el('g', { transform: 'translate(430,236) rotate(12)' }, pg);
+    const f = el('g', { class: 'float' }, ng);
+    star(f, 0, 0, 44, 32, '#f6c94c', { stroke: '#fff', 'stroke-width': 3 });
+    el('text', { x: 0, y: 7, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 900, fill: '#6b4a3a', text: '新紀錄' }, f);
+  }
+  el('text', { x: 270, y: 516, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#a08572', text: `最佳紀錄 ${SAVE.b} 台　・　累計放行 ${SAVE.t} 台` }, pg);
+  el('line', { x1: 70, y1: 536, x2: 470, y2: 536, stroke: '#ecd9c4', 'stroke-width': 2, 'stroke-dasharray': '5 5' }, pg);
+  if (G.newCerts.length) {
+    const n = G.newCerts.length, w = 128, gap = 10, x0 = 270 - (n * w + (n - 1) * gap) / 2;
+    G.newCerts.forEach((ci, i) => {
+      const c = CERTS[ci];
+      const b = el('g', { transform: `translate(${x0 + i * (w + gap)},554)`, class: 'btn' }, pg);
+      const f = el('g', { class: 'face' }, b);
+      el('rect', { width: w, height: 46, rx: 23, fill: c.light, stroke: c.color, 'stroke-width': 3 }, f);
+      seal(f, 23, 23, 14, c);
+      el('text', { x: 78, y: 29, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 900, fill: '#6b4a3a', text: c.title }, f);
+      b.addEventListener('click', e => { e.stopPropagation(); sfx.click(); showCert(ci); });
+      stopAll(b);
+    });
+  } else {
+    const ni = SAVE.c.findIndex(x => !x);
+    const m = ni >= 0 ? `下一張證書：放行 ${CERTS[ni].need} 台（${CERTS[ni].title}）` : '三張證書都到手了，傳奇交通王！';
+    el('text', { x: 270, y: 584, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#6b4a3a', text: m }, pg);
+  }
+  button(pg, 70, 640, 250, 66, '#6dbb6a', '#4f9550', '再玩一次', startGame);
+  button(pg, 336, 640, 134, 66, '#f1e4d6', '#dcc8b3', '主畫面', showMenu, '#a08572');
+  stopAll(o);
+  if (isRecord) setTimeout(sfx.record, 300);
+  const rid = G.runId;
+  setTimeout(() => { if (G.runId === rid && G.state === 'result') setMusic('menu'); }, 2600);
+}
+
+/* ========== 排行榜 ========== */
+function showRank() {
+  G.state = 'rank';
+  const o = Ly.overlay;
+  clear(o);
+  dotBG(o);
+  el('text', { x: 270, y: 106, 'text-anchor': 'middle', 'font-size': 38, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 6, text: '排行榜' }, o);
+  el('text', { x: 270, y: 136, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: '#a08572', text: '這台裝置上最好的五次紀錄' }, o);
+  card(o, 50, 170, 440, 560);
+  const medal = ['#f6c94c', '#c9d3e0', '#e0a77a', '#f1e4d6', '#f1e4d6'];
+  if (!SAVE.r.length) el('text', { x: 270, y: 440, 'text-anchor': 'middle', 'font-size': 20, 'font-weight': 900, fill: '#cdb8a4', text: '還沒有紀錄，快去指揮交通吧' }, o);
+  SAVE.r.forEach(([sc, d], i) => {
+    const y = 196 + i * 104;
+    if (i) el('line', { x1: 80, y1: y - 6, x2: 460, y2: y - 6, stroke: '#ecd9c4', 'stroke-width': 2, 'stroke-dasharray': '5 5' }, o);
+    el('circle', { cx: 112, cy: y + 44, r: 28, fill: medal[i] }, o);
+    el('text', { x: 112, y: y + 53, 'text-anchor': 'middle', 'font-size': 26, 'font-weight': 900, fill: '#6b4a3a', text: i + 1 }, o);
+    svgCar(o, 192, y + 44, .62, CAR_COLS[i % CAR_COLS.length]);
+    const t = el('text', { x: 240, y: y + 54, 'font-size': 34, 'font-weight': 900, fill: '#4f9550', text: sc }, o);
+    el('tspan', { 'font-size': 18, dx: 4, fill: '#a08572', text: '台' }, t);
+    el('text', { x: 450, y: y + 52, 'text-anchor': 'end', 'font-size': 15, 'font-weight': 800, fill: '#a08572', text: fmtD(d) }, o);
+  });
+  button(o, 90, 790, 360, 62, '#f6c94c', '#d4a52b', '返回', showMenu, '#6b4a3a');
+  el('text', { x: 270, y: 948, 'text-anchor': 'middle', 'font-size': 10, fill: '#b49a86', text: VERSION }, o);
+  stopAll(o);
+}
+
+/* ========== 證書 ========== */
+function seal(p, x, y, r, c) {
+  const g = el('g', { transform: `translate(${x},${y})` }, p);
+  const pts = [];
+  for (let k = 0; k < 32; k++) {
+    const rr2 = k % 2 ? r * .86 : r, a = k * Math.PI / 16;
+    pts.push((Math.cos(a) * rr2).toFixed(1) + ',' + (Math.sin(a) * rr2).toFixed(1));
+  }
+  el('polygon', { points: pts.join(' '), fill: c.color }, g);
+  el('circle', { r: r * .7, fill: 'none', stroke: '#fff', 'stroke-width': Math.max(1, r * .06), opacity: .8 }, g);
+  star(g, 0, 0, r * .45, r * .2, '#fff');
+  return g;
+}
+function showCertList() {
+  G.state = 'certs';
+  const o = Ly.overlay;
+  clear(o);
+  dotBG(o);
+  el('text', { x: 270, y: 106, 'text-anchor': 'middle', 'font-size': 38, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 6, text: '路口指揮證書' }, o);
+  CERTS.forEach((c, i) => {
+    const own = !!SAVE.c[i];
+    const y = 150 + i * 196;
+    const b = el('g', { transform: `translate(50,${y})`, class: own ? 'btn' : '' }, o);
+    const f = el('g', { class: 'face' }, b);
+    el('rect', { y: 8, width: 440, height: 170, rx: 26, fill: '#ecd9c4' }, f);
+    el('rect', { width: 440, height: 170, rx: 26, fill: own ? '#fffaf3' : '#f4ebe1', stroke: own ? c.color : '#ecd9c4', 'stroke-width': 3 }, f);
+    if (own) {
+      seal(f, 84, 85, 50, c);
+      el('text', { x: 84, y: 125, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 900, fill: '#fff', text: c.tier }, f);
+      el('text', { x: 160, y: 72, 'font-size': 30, 'font-weight': 900, fill: c.color, text: c.title }, f);
+      el('text', { x: 160, y: 104, 'font-size': 16, 'font-weight': 800, fill: '#6b4a3a', text: `一次放行 ${c.need} 台` }, f);
+      el('text', { x: 160, y: 132, 'font-size': 14, 'font-weight': 700, fill: '#a08572', text: `取得日期 ${fmtD(SAVE.c[i])}` }, f);
+      el('text', { x: 418, y: 150, 'text-anchor': 'end', 'font-size': 13, 'font-weight': 800, fill: c.color, text: '點一下打開' }, f);
+      b.addEventListener('click', e => { e.stopPropagation(); unlockAudio(); sfx.click(); showCert(i); });
+    } else {
+      const lk = el('g', { transform: 'translate(84,90)' }, f);
+      el('path', { d: 'M -16 -6 L -16 -18 Q -16 -34 0 -34 Q 16 -34 16 -18 L 16 -6', fill: 'none', stroke: '#cdb8a4', 'stroke-width': 7 }, lk);
+      el('rect', { x: -25, y: -8, width: 50, height: 40, rx: 8, fill: '#cdb8a4' }, lk);
+      el('circle', { cx: 0, cy: 9, r: 5.5, fill: '#f4ebe1' }, lk);
+      el('text', { x: 160, y: 72, 'font-size': 30, 'font-weight': 900, fill: '#cdb8a4', text: c.title }, f);
+      el('text', { x: 160, y: 104, 'font-size': 16, 'font-weight': 800, fill: '#a08572', text: `一次放行 ${c.need} 台` }, f);
+      el('text', { x: 160, y: 132, 'font-size': 14, 'font-weight': 700, fill: '#b49a86', text: `目前最佳 ${SAVE.b} 台` }, f);
+    }
+  });
+  button(o, 90, 790, 360, 62, '#f6c94c', '#d4a52b', '返回', showMenu, '#6b4a3a');
+  el('text', { x: 270, y: 948, 'text-anchor': 'middle', 'font-size': 10, fill: '#b49a86', text: VERSION }, o);
+  stopAll(o);
+}
+function showCert(i) {
+  const c = CERTS[i];
+  clear(Ly.cert);
+  const o = el('g', {}, Ly.cert);
+  const dim = el('rect', Object.assign({ fill: '#4a3428', opacity: .6, class: 'btn' }, FULL), o);
+  dim.addEventListener('click', e => { e.stopPropagation(); sfx.click(); clear(Ly.cert); });
+  stopAll(o);
+  const pg = el('g', {}, o);
+  tween(300, k => pg.setAttribute('transform', `translate(270,450) scale(${(.86 + .14 * k).toFixed(3)}) translate(-270,-450)`));
+  el('rect', { x: 30, y: 82, width: 480, height: 760, rx: 24, fill: '#ecd9c4' }, pg);
+  el('rect', { x: 30, y: 72, width: 480, height: 760, rx: 24, fill: '#fffaf3' }, pg);
+  el('rect', { x: 46, y: 88, width: 448, height: 728, rx: 16, fill: 'none', stroke: c.color, 'stroke-width': 3 }, pg);
+  el('rect', { x: 55, y: 97, width: 430, height: 710, rx: 12, fill: 'none', stroke: c.color, 'stroke-width': 1.2, opacity: .6 }, pg);
+  el('text', { x: 270, y: 140, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#a08572', 'letter-spacing': 6, text: '紅綠燈路口' }, pg);
+  el('text', { x: 270, y: 180, 'text-anchor': 'middle', 'font-size': 27, 'font-weight': 900, fill: '#6b4a3a', 'letter-spacing': 5, text: '路口指揮認證書' }, pg);
+  el('line', { x1: 140, y1: 198, x2: 400, y2: 198, stroke: c.color, 'stroke-width': 2 }, pg);
+  el('text', { x: 270, y: 262, 'text-anchor': 'middle', 'font-size': 50, 'font-weight': 900, fill: c.color, text: c.title }, pg);
+  el('text', { x: 270, y: 290, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: c.color, 'letter-spacing': 3, text: `${c.tier}　${c.en}` }, pg);
+  const sg = el('g', { transform: 'translate(104,150)' }, pg);
+  el('polygon', { points: '-18,8 -28,52 -14,44 -6,58 4,14', fill: '#f08a6c' }, sg);
+  el('polygon', { points: '18,8 28,52 14,44 6,58 -4,14', fill: '#d9705a' }, sg);
+  seal(sg, 0, 0, 34, c);
+  // 插圖：小十字路口、紅綠燈、車子
+  const ig = el('g', {}, pg);
+  el('rect', { x: 80, y: 440, width: 380, height: 80, rx: 18, fill: '#aea8ba' }, ig);
+  [96, 150, 204, 314, 368, 422].forEach(x => el('rect', { x, y: 478, width: 26, height: 4, rx: 2, fill: '#f3efe6' }, ig));
+  for (let k = 0; k < 5; k++) el('rect', { x: 250 + k * 9, y: 446, width: 5, height: 68, rx: 2, fill: '#f3efe6' }, ig);
+  el('rect', { x: 80, y: 520, width: 380, height: 22, rx: 11, fill: '#cde7b0' }, ig);
+  el('rect', { x: 80, y: 418, width: 380, height: 22, rx: 11, fill: '#cde7b0' }, ig);
+  svgCar(ig, 160, 474, .9, '#f6c94c');
+  svgCar(ig, 390, 474, .9, '#7fb6e8', 0, true);
+  svgLight(el('g', { class: 'float' }, ig), 272, 360, 1.5, true);
+  el('text', { x: 270, y: 584, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 700, fill: '#a08572', text: '茲證明' }, pg);
+  const nameG = el('g', { class: 'btn' }, pg);
+  el('rect', { x: 120, y: 594, width: 300, height: 52, fill: 'transparent' }, nameG);
+  el('text', { x: 270, y: 630, 'text-anchor': 'middle', 'font-size': SAVE.n ? 32 : 20, 'font-weight': 900, fill: SAVE.n ? '#6b4a3a' : '#cdb8a4', text: SAVE.n || '點這裡填上名字' }, nameG);
+  el('line', { x1: 130, y1: 644, x2: 410, y2: 644, stroke: '#6b4a3a', 'stroke-width': 1.5 }, nameG);
+  nameG.addEventListener('click', e => { e.stopPropagation(); sfx.click(); askName(() => showCert(i)); });
+  el('text', { x: 270, y: 686, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#6b4a3a', text: `在紅綠燈路口一次放行 ${c.need} 台車，` }, pg);
+  el('text', { x: 270, y: 714, 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 800, fill: '#6b4a3a', text: c.line }, pg);
+  el('text', { x: 90, y: 764, 'font-size': 14, 'font-weight': 700, fill: '#a08572', text: `頒發日期　${fmtD(SAVE.c[i])}` }, pg);
+  el('text', { x: 90, y: 788, 'font-size': 14, 'font-weight': 700, fill: '#a08572', text: `最佳紀錄　${SAVE.b} 台` }, pg);
+  const st = el('g', { transform: 'translate(408,760) rotate(-12)', opacity: .85 }, pg);
+  el('circle', { r: 42, fill: 'none', stroke: '#d9534f', 'stroke-width': 3.5 }, st);
+  el('circle', { r: 35, fill: 'none', stroke: '#d9534f', 'stroke-width': 1.5 }, st);
+  el('text', { x: 0, y: -2, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 900, fill: '#d9534f', text: '玫瑰金' }, st);
+  el('text', { x: 0, y: 18, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 900, fill: '#d9534f', 'letter-spacing': 1, text: '路口' }, st);
+  button(o, 170, 868, 200, 56, '#fffaf3', '#ecd9c4', '關閉', () => clear(Ly.cert), '#6b4a3a');
+  sfx.cert();
+}
+
+/* ========== 填名字 ========== */
+const nameBox = document.getElementById('nameBox'), nameInput = document.getElementById('nameInput');
+let nameDone = null;
+function askName(done) {
+  nameDone = done;
+  nameInput.value = SAVE.n;
+  nameBox.classList.add('show');
+  setTimeout(() => { try { nameInput.focus(); } catch (e) {} }, 60);
+}
+function closeName(ok) {
+  if (ok) { SAVE.n = nameInput.value.trim().slice(0, 10); persist(); }
+  nameInput.blur();
+  nameBox.classList.remove('show');
+  sfx.click();
+  if (ok && nameDone) nameDone();
+  nameDone = null;
+}
+document.getElementById('nameOk').addEventListener('click', () => closeName(true));
+document.getElementById('nameCancel').addEventListener('click', () => closeName(false));
+nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); closeName(true); } });
+nameBox.addEventListener('pointerdown', e => { if (e.target === nameBox) closeName(false); });
+
+/* ========== 主迴圈 ========== */
+let last = performance.now();
+function step(dt) {
+  if (!world) return;
+  const live = G.state === 'play' || G.state === 'menu';
+  G.shake *= Math.exp(-dt * 12);
+  if (!live || G.paused) return;
+  world.t += dt;
+  for (let d = 0; d < 4; d++) world.light[d] = Math.max(0, world.light[d] - dt);
+  if (G.state === 'menu') {
+    world.next -= dt;
+    if (world.next <= 0) { world.next = rand(.9, 1.8); const d = Math.floor(rand(0, 4)); if (!laneBlocked(d)) spawn(d); }
+    menuAI(dt);
+    for (let d = 0; d < 4; d++) updateLane(d, dt);
+    return;
+  }
+  G.t += dt;
+  world.next -= dt;
+  if (world.next <= 0) {
+    // 偶爾同一個方向連續來車
+    const d = Math.random() < .25 ? world.lastDir : Math.floor(rand(0, 4));
+    world.lastDir = d;
+    spawn(d);
+    world.next = rand(.55, 1.45) / spawnRate(G.t);
+  }
+  for (let d = 0; d < 4; d++) {
+    updateLane(d, dt);
+    if (G.state !== 'play') return;
+    updatePatience(d, dt);
+    if (G.state !== 'play') return;
+    if (world.pend[d] > JAM_MAX) { die('jam'); return; }
+  }
+  checkCrash();
+}
+function loop(now) {
+  const dt = Math.min(.05, (now - last) / 1000);
+  last = now;
+  step(dt);
+  render(G.paused ? 0 : dt);
+  requestAnimationFrame(loop);
+}
+
+/* ========== 輸入：點路口哪一側，就放行那一側最前面的車 ========== */
+function dirAt(clientX, clientY) {
+  const r = stage.getBoundingClientRect();
+  const vx = (clientX - r.left - OX) / SC, vy = (clientY - r.top - OY) / SC;
+  const dx = vx - CX, dy = vy - CY;
+  if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? 0 : 1;
+  return dy < 0 ? 2 : 3;
+}
+svg.addEventListener('pointerdown', e => {
+  unlockAudio();
+  if (G.state !== 'play' || G.paused) return;
+  e.preventDefault();
+  release(dirAt(e.clientX, e.clientY));
+});
+document.addEventListener('keydown', e => {
+  if (nameBox.classList.contains('show')) return;
+  if (G.state !== 'play') return;
+  if (e.key === 'Escape') { setPause(!G.paused); return; }
+  if (G.paused || e.repeat) return;
+  const k = e.key;
+  if (k === 'ArrowLeft' || k === 'a' || k === 'A') { e.preventDefault(); release(0); }
+  else if (k === 'ArrowRight' || k === 'd' || k === 'D') { e.preventDefault(); release(1); }
+  else if (k === 'ArrowUp' || k === 'w' || k === 'W') { e.preventDefault(); release(2); }
+  else if (k === 'ArrowDown' || k === 's' || k === 'S') { e.preventDefault(); release(3); }
+});
+
+/* ========== 防縮放、防下拉重整 ========== */
+svg.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (!nameBox.contains(e.target) || e.touches.length > 1) e.preventDefault(); }, { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (now - lastTouchEnd < 350 && !nameBox.contains(e.target)) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && ['+', '-', '=', '_', '0'].includes(e.key)) e.preventDefault(); });
+document.addEventListener('pointerdown', unlockAudio);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    setPause(true);
+    if (actx) { try { actx.suspend(); } catch (e) {} }
+    if (mediaEl) mediaEl.pause();
+  } else {
+    if (actx) { try { actx.resume(); } catch (e) {} musicSync(); }
+  }
+});
+const landscapeMQ = matchMedia('(orientation: landscape) and (max-height: 520px)');
+const onOrient = () => { if (landscapeMQ.matches) setPause(true); };
+if (landscapeMQ.addEventListener) landscapeMQ.addEventListener('change', onOrient); else landscapeMQ.addListener(onOrient);
+
+window.__traffic = { G: () => G, W: () => world, SAVE: () => SAVE, startGame, release, step, showCert, showResult, showRank, showCertList, die, spawn };
+
+resize();
+showMenu();
+requestAnimationFrame(loop);
+})();
+</script>
+<script data-goatcounter="https://onepoint.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
+</html>
